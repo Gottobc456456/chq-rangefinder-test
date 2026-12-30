@@ -22,7 +22,7 @@ label{display:block;margin:10px 0;color:#bbb;font-size:14px}
 <p><button type="button" class="pri" id="rfBtn">📡 Link a rangefinder</button></p>
 <p class="note" id="rfLive" hidden></p></div>
 <dialog id="rfDlg" aria-label="Link a rangefinder"><form novalidate></form></dialog>
-<p class="note">Everything the rangefinder sends (newest first):</p>
+<p><button type="button" class="pri" id="dlLog">⬇ Download data log</button> <span class="note">Send this file to Compound HQ after testing.</span></p><label>Your notes (what the screen showed each time — saved into the log)<textarea id="tNotes" rows="4" style="width:100%;box-sizing:border-box;font:inherit;background:#0c0c0c;color:#eee;border:1px solid #444;border-radius:6px;padding:8px" placeholder="e.g. metres: 45.2 m, angle +12°"></textarea></label><p class="note">Everything the rangefinder sends (newest first):</p>
 <div id="raw">Nothing yet.</div>
 <p class="note">Nothing here is saved anywhere except this browser. Learned rangefinders are remembered on this device.</p>
 <script>
@@ -108,7 +108,7 @@ function rfAddSample(){const raw=$('rfVal').value.trim(),T=parseFloat(raw);const
     rfRender(`Learned! ${prof.name} is linked. Press its range button and the distance shows above.${best.length>1&&RFL.samples.length<4?' (If it ever picks the wrong number, add another reading.)':''}`);return}
   rfRender(`Reading ${RFL.samples.length} saved. Range something at a different distance and add it.`)}
 function rfDownload(){const data={app:'CHQ Ballistics rangefinder log',device:RFL.dev&&RFL.dev.name,channels:RFL.chars,unit:RFL.unit||'m',
-    readings:RFL.samples.map(s=>({shown:s.T,packets:s.packets.length})),packets:RFL.log.map(x=>({t:x.t,ch:x.c,hex:rfHex(x.b)}))};
+    notes:($('tNotes')||{}).value||'',readings:RFL.samples.map(s=>({shown:s.T,packets:s.packets.length})),packets:RFL.log.map(x=>({t:x.t,ch:x.c,hex:rfHex(x.b)}))};
   const txt=JSON.stringify(data,null,1);try{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([txt],{type:'application/json'}));a.download='rangefinder-log.json';document.body.appendChild(a);a.click();a.remove()}catch(_){}
   try{navigator.clipboard&&navigator.clipboard.writeText(txt)}catch(_){}}
 function rfRender(note){const d=$('rfDlg');if(!d||!d.open)return;const P=rfProfs(),con=!!(RFL.dev&&RFL.dev.gatt&&RFL.dev.gatt.connected);
@@ -140,4 +140,5 @@ function rfRender(note){const d=$('rfDlg');if(!d||!d.open)return;const P=rfProfs
 /* raw view */
 (function(){const _o=rfOnData;rfOnData=function(c,b){_o(c,b);const r=$('raw');const line=new Date().toLocaleTimeString()+'  '+c.slice(4,8)+'  '+rfHex(b)+'  |'+String.fromCharCode(...b).replace(/[^\x20-\x7e]/g,'.')+'|';
   r.textContent=(r.textContent==='Nothing yet.'?'':r.textContent);r.textContent=line+'\n'+r.textContent.split('\n').slice(0,200).join('\n')}})();
+$('dlLog').onclick=()=>{if(!RFL.log.length){alert('Nothing recorded yet — connect the rangefinder and press its range button first.');return}rfDownload()};
 </script></body></html>
