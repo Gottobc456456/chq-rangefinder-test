@@ -77,8 +77,12 @@ async function rfConnect(){const msg=t=>{const m=$('rfMsg');if(m)m.textContent=t
   try{const srv=await dev.gatt.connect();RFL.dev=dev;RFL.chars=[];RFL.log=[];RFL.samples=[];RFL.mark=Date.now();
     dev.addEventListener('gattserverdisconnected',()=>{RFL.live=false;RFL.dev=null;rfStatus();rfRender('The rangefinder disconnected. Tap Connect to link it again.')});
     let svList=[];try{svList=await srv.getPrimaryServices()}catch(_){}
-    for(const sv of svList){let cs=[];try{cs=await sv.getCharacteristics()}catch(_){continue}
-      for(const ch of cs){const pr=ch.properties;if(pr.notify||pr.indicate){try{await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',ev=>{const d=ev.target.value;rfOnData(ch.uuid,new Uint8Array(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength)))});RFL.chars.push(ch.uuid)}catch(_){}}}}
+    RFL.info=[];RFL.readers=[];for(const sv of svList){let cs=[];try{cs=await sv.getCharacteristics()}catch(_){RFL.info.push({s:sv.uuid,c:[],err:1});continue}
+      const inf={s:sv.uuid,c:[]};RFL.info.push(inf);
+      for(const ch of cs){const pr=ch.properties;inf.c.push({u:ch.uuid,p:['read','write','writeWithoutResponse','notify','indicate'].filter(k=>pr[k]).join(' ')});if(pr.read)RFL.readers.push(ch);if(pr.notify||pr.indicate){try{await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',ev=>{const d=ev.target.value;rfOnData(ch.uuid,new Uint8Array(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength)))});RFL.chars.push(ch.uuid)}catch(_){}}}}
+    clearInterval(RFL.poll);const lastV={};RFL.poll=setInterval(async()=>{if(!RFL.dev||!RFL.dev.gatt.connected){clearInterval(RFL.poll);return}
+      for(const ch of RFL.readers){try{const d=await ch.readValue();const b=new Uint8Array(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength));const h=rfHex(b);if(lastV[ch.uuid]!==h){lastV[ch.uuid]=h;rfOnData(ch.uuid,b)}}catch(_){}}},800);
+    if(RFL.readers.length&&!RFL.chars.length)RFL.chars=RFL.readers.map(c=>c.uuid);
     const known=rfProfs().find(p=>p.name===(dev.name||'')&&RFL.chars.includes(p.char));
     if(known){RFL.prof=known;RFL.live=true;rfStatus();rfRender(`Recognised ${known.name}. Press the rangefinder — the range goes straight into Solve.`);return}
     rfRender(RFL.chars.length?'':'Connected, but this device doesn’t share any data channels the app can listen to. Download the data log and send it to Compound HQ, or enter its service ID under Advanced.')}
@@ -112,6 +116,7 @@ function rfRender(note){const d=$('rfDlg');if(!d||!d.open)return;const P=rfProfs
   ${RFL.live?`<p><button type="button" class="pri" id="rfUse">Done — back to Solve</button></p>`:''}
   <p class="note" id="rfMsg" style="color:#e8a93c">${esc(note||'')}</p>
   ${P.length?`<h4>Learned rangefinders</h4>${P.map((p,i)=>`<div class="note">${esc(p.name)} · ${p.unit==='yd'?'yards':'metres'} · learned ${esc(p.learned)} <a href="#" data-rfdel="${i}">Forget</a></div>`).join('')}`:''}
+  ${RFL.info?`<details style="margin-top:10px"><summary class="note">Device details (${RFL.info.length} service(s) found)</summary><div id="devInfo" style="font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap">${esc(RFL.info.map(v=>'SERVICE '+v.s+(v.err?'  (could not open)':'')+'\n'+v.c.map(c=>'  '+c.u+'  ['+(c.p||'none')+']').join('\n')).join('\n')||'No services the browser is allowed to open. Use nRF Connect to list them.')}</div></details>`:''}
   <details style="margin-top:10px"><summary class="note">Advanced / not working?</summary>
    <p class="note">If it won’t learn, tap <b>Download data log</b> after a few readings and email the file to Compound HQ — we’ll add your model. The log holds only the rangefinder’s messages.</p>
    <p><button type="button" class="sm" id="rfLog" ${RFL.log.length?'':'disabled'}>Download data log</button> <button type="button" class="sm" id="rfExp" ${P.length?'':'disabled'}>Copy learned profiles</button></p>
