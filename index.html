@@ -44,6 +44,8 @@ function rfCands(p,T,tol){const out=new Set(),L=p.length,S=[1,0.1,0.01,0.001];
     S.forEach(s=>{if(near(le*s))out.add(`u|${o}|${len}|l|${s}|${L}`);if(near(be*s))out.add(`u|${o}|${len}|b|${s}|${L}`)});
     if(len<=3){let d=0,ok=true;for(let k=0;k<len;k++){const h=p[o+k]>>4,l=p[o+k]&15;if(h>9||l>9){ok=false;break}d=d*100+h*10+l}
       if(ok)[1,0.1,0.01].forEach(s=>{if(near(d*s))out.add(`d|${o}|${len}|${s}|${L}`)})}}
+  for(const len of [1,2,3])for(let o=0;o+len<L;o++){let le=0,be=0;for(let k=0;k<len;k++){le+=p[o+k]*2**(8*k);be=be*256+p[o+k]}const fr=p[o+len];
+    for(const dv of [100,10])if(fr<dv){if(near(be+fr/dv))out.add(`x|${o}|${len}|b|${dv}|${L}`);if(len>1&&near(le+fr/dv))out.add(`x|${o}|${len}|l|${dv}|${L}`)}}
   for(let o=0;o+4<=L;o++){const dv=new DataView(p.buffer,p.byteOffset+o,4);const fl=dv.getFloat32(0,true),fb=dv.getFloat32(0,false);
     if(isFinite(fl)&&near(fl))out.add(`f|${o}|l|${L}`);if(isFinite(fb)&&near(fb))out.add(`f|${o}|b|${L}`)}
   return out}
@@ -52,8 +54,9 @@ function rfDecode(c,p){const f=c.split('|');
   if(+f[f.length-1]!==p.length)return null;const o=+f[1];
   if(f[0]==='u'){const len=+f[2];let v=0;for(let k=0;k<len;k++)v=f[3]==='l'?v+p[o+k]*2**(8*k):v*256+p[o+k];return v*+f[4]}
   if(f[0]==='d'){const len=+f[2];let d=0;for(let k=0;k<len;k++){const h=p[o+k]>>4,l=p[o+k]&15;if(h>9||l>9)return null;d=d*100+h*10+l}return d*+f[3]}
+  if(f[0]==='x'){const len=+f[2],dv=+f[4];let v=0;for(let k=0;k<len;k++)v=f[3]==='l'?v+p[o+k]*2**(8*k):v*256+p[o+k];const fr=p[o+len];return fr<dv?v+fr/dv:null}
   if(f[0]==='f'){return new DataView(p.buffer,p.byteOffset+o,4).getFloat32(0,f[2]==='l')}return null}
-const rfRank=c=>{const f=c.split('|');return({a:0,u:1,d:2,f:3}[f[0]])*1e4+(f[0]==='a'?+f[1]*10+(+f[2]!==1):(f[0]==='u'?+f[2]*100+(f[4]==='1'?0:f[4]==='0.1'?1:5)*10:0)+ +f[1])};
+const rfRank=c=>{const f=c.split('|');return({a:0,x:1,u:1,d:2,f:3}[f[0]])*1e4+(f[0]==='a'?+f[1]*10+(+f[2]!==1):(f[0]==='u'?+f[2]*100+(f[4]==='1'?0:f[4]==='0.1'?1:5)*10:0)+ +f[1])};
 /* samples: [{T,tol,packets:[{c,b:Uint8Array}]}] -> surviving decoders, best first */
 function rfLearn(samples){let surv=null;
   for(const s of samples){const here=new Set();for(const pk of s.packets)for(const k of rfCands(pk.b,s.T,s.tol))here.add(pk.c+'#'+k);
@@ -61,13 +64,19 @@ function rfLearn(samples){let surv=null;
   return [...(surv||[])].sort((a,b)=>rfRank(a.split('#')[1])-rfRank(b.split('#')[1]))}
 const rfProfs=()=>{try{return JSON.parse(localStorage.getItem('chq__rfprof')||'[]')}catch(_){return[]}};
 const rfSave=a=>{try{localStorage.setItem('chq__rfprof',JSON.stringify(a))}catch(_){}};
-function rfToApp(v,u){return Math.round(cv.range.to(u==='yd'?v*0.9144:v))}
-function rfOnData(c,b){const t=Date.now();RFL.log.push({t,c,b});if(RFL.log.length>4000)RFL.log.splice(0,1000);
+function rfToApp(v,u){return +(u==='yd'?v*0.9144:v).toFixed(2)}
+/* models we already know: matched on the shape of their messages, no learning needed */
+const RF_BUILTIN=[
+ {name:'PLR rangefinder (Optic Master)',char:'0000fff1-0000-1000-8000-00805f9b34fb',dec:'x|7|2|b|100|17',unit:'m',
+  match:b=>b.length===17&&b[0]===0xEE&&b[1]===0x16&&((b.slice(0,16).reduce((a,x)=>a+x,0)-17)&255)===b[16],
+  ok:b=>b[6]===0,angle:b=>{const a=new DataView(b.buffer,b.byteOffset+12,4).getFloat32(0,true);return Math.abs(a)<=60?Math.round(a*10)/10:null}}];
+function rfOnData(c,b){const t=Date.now();
+  if(!RFL.live){const bi=RF_BUILTIN.find(x=>x.char===c&&x.match(b));if(bi){RFL.prof={...bi,name:bi.name};RFL.live=true;RFL.bi=bi;rfRender(`Recognised a ${bi.name}. Press its range button — the distance shows above.`)}}RFL.log.push({t,c,b});if(RFL.log.length>4000)RFL.log.splice(0,1000);
   const n=$('rfPk');if(n)n.textContent=RFL.log.length;const led=$('rfLed');if(led){led.classList.add('on');clearTimeout(led._t);led._t=setTimeout(()=>led.classList.remove('on'),250)}
-  if(RFL.live&&RFL.prof&&c===RFL.prof.char){const v=rfDecode(RFL.prof.dec,b);
-    if(v!=null&&v>=1&&v<=5000){const a=rfToApp(v,RFL.prof.unit);setIn('sRange',a);RFL.last=a;rfStatus()}}}
+  if(RFL.live&&RFL.prof&&c===RFL.prof.char){if(RFL.prof.match&&(!RFL.prof.match(b)||!RFL.prof.ok(b)))return;const v=rfDecode(RFL.prof.dec,b);
+    if(v!=null&&v>=1&&v<=5000){const a=rfToApp(v,RFL.prof.unit);setIn('sRange',a);RFL.last=a;RFL.lastA=RFL.prof.angle?RFL.prof.angle(b):null;rfStatus()}}}
 function rfStatus(){const el=$('rfLive');if(!el)return;
-  if(RFL.live&&RFL.dev){el.hidden=false;el.innerHTML=`📡 Linked to <b>${esc(RFL.prof.name)}</b> — range fills in when you press the rangefinder${RFL.last!=null?` · last ${RFL.last} ${cv.range.u()}`:''}. <a href="#" id="rfOff">Disconnect</a>`;$('rfOff').onclick=e=>{e.preventDefault();rfDisconnect()}}
+  if(RFL.live&&RFL.dev){el.hidden=false;el.innerHTML=`📡 Linked to <b>${esc(RFL.prof.name)}</b> — range fills in when you press the rangefinder${RFL.last!=null?` · last ${RFL.last} ${cv.range.u()}`:''}${RFL.lastA!=null?` · angle reading ${RFL.lastA}° (not used yet — tell us if it matches the screen)`:''}. <a href="#" id="rfOff">Disconnect</a>`;$('rfOff').onclick=e=>{e.preventDefault();rfDisconnect()}}
   else el.hidden=true}
 function rfDisconnect(){RFL.live=false;try{RFL.dev&&RFL.dev.gatt.connected&&RFL.dev.gatt.disconnect()}catch(_){}RFL.dev=null;RFL.chars=[];rfStatus();rfRender()}
 async function rfConnect(){const msg=t=>{const m=$('rfMsg');if(m)m.textContent=t};
@@ -81,10 +90,9 @@ async function rfConnect(){const msg=t=>{const m=$('rfMsg');if(m)m.textContent=t
       const inf={s:sv.uuid,c:[]};RFL.info.push(inf);
       for(const ch of cs){const pr=ch.properties;inf.c.push({u:ch.uuid,p:['read','write','writeWithoutResponse','notify','indicate'].filter(k=>pr[k]).join(' ')});if(pr.read)RFL.readers.push(ch);if(pr.notify||pr.indicate){try{await ch.startNotifications();ch.addEventListener('characteristicvaluechanged',ev=>{const d=ev.target.value;rfOnData(ch.uuid,new Uint8Array(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength)))});RFL.chars.push(ch.uuid)}catch(_){}}}}
     clearInterval(RFL.poll);const lastV={};RFL.poll=setInterval(async()=>{if(!RFL.dev||!RFL.dev.gatt.connected){clearInterval(RFL.poll);return}
-      for(const ch of RFL.readers){try{const d=await ch.readValue();const b=new Uint8Array(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength));const h=rfHex(b);if(lastV[ch.uuid]!==h){lastV[ch.uuid]=h;rfOnData(ch.uuid,b)}}catch(_){}}},800);
-    if(RFL.readers.length&&!RFL.chars.length)RFL.chars=RFL.readers.map(c=>c.uuid);
+      for(const ch of RFL.readers){if(RFL.chars.includes(ch.uuid)&&ch.properties.notify)continue;try{const d=await ch.readValue();const b=new Uint8Array(d.buffer.slice(d.byteOffset,d.byteOffset+d.byteLength));const h=rfHex(b);if(lastV[ch.uuid]!==h){lastV[ch.uuid]=h;rfOnData(ch.uuid,b)}}catch(_){}}},800);
     const known=rfProfs().find(p=>p.name===(dev.name||'')&&RFL.chars.includes(p.char));
-    if(known){RFL.prof=known;RFL.live=true;rfStatus();rfRender(`Recognised ${known.name}. Press the rangefinder — the range goes straight into Solve.`);return}
+    if(known){RFL.prof=known;RFL.live=true;rfStatus();rfRender(`Recognised ${known.name}. Press the rangefinder — the range shows above.`);return}
     rfRender(RFL.chars.length?'':'Connected, but this device doesn’t share any data channels the app can listen to. Download the data log and send it to Compound HQ, or enter its service ID under Advanced.')}
   catch(e){msg('Couldn’t connect: '+e.message)}}
 function rfAddSample(){const raw=$('rfVal').value.trim(),T=parseFloat(raw);const m=$('rfMsg');
@@ -97,7 +105,7 @@ function rfAddSample(){const raw=$('rfVal').value.trim(),T=parseFloat(raw);const
   if(RFL.samples.length>=3||(RFL.samples.length>=2&&best.length===1)){const[c,dec]=best[0].split('#');
     const prof={name:RFL.dev.name||'Rangefinder',char:c,dec,unit:RFL.unit||'m',learned:new Date().toISOString().slice(0,10),n:RFL.samples.length};
     const all=rfProfs().filter(p=>p.name!==prof.name);all.push(prof);rfSave(all);RFL.prof=prof;RFL.live=true;rfStatus();
-    rfRender(`Learned! ${prof.name} is linked. Press its range button and the distance goes straight into Solve.${best.length>1&&RFL.samples.length<4?' (If it ever picks the wrong number, add another reading.)':''}`);return}
+    rfRender(`Learned! ${prof.name} is linked. Press its range button and the distance shows above.${best.length>1&&RFL.samples.length<4?' (If it ever picks the wrong number, add another reading.)':''}`);return}
   rfRender(`Reading ${RFL.samples.length} saved. Range something at a different distance and add it.`)}
 function rfDownload(){const data={app:'CHQ Ballistics rangefinder log',device:RFL.dev&&RFL.dev.name,channels:RFL.chars,unit:RFL.unit||'m',
     readings:RFL.samples.map(s=>({shown:s.T,packets:s.packets.length})),packets:RFL.log.map(x=>({t:x.t,ch:x.c,hex:rfHex(x.b)}))};
@@ -116,7 +124,7 @@ function rfRender(note){const d=$('rfDlg');if(!d||!d.open)return;const P=rfProfs
   ${RFL.live?`<p><button type="button" class="pri" id="rfUse">Done — back to Solve</button></p>`:''}
   <p class="note" id="rfMsg" style="color:#e8a93c">${esc(note||'')}</p>
   ${P.length?`<h4>Learned rangefinders</h4>${P.map((p,i)=>`<div class="note">${esc(p.name)} · ${p.unit==='yd'?'yards':'metres'} · learned ${esc(p.learned)} <a href="#" data-rfdel="${i}">Forget</a></div>`).join('')}`:''}
-  ${RFL.info?`<details style="margin-top:10px"><summary class="note">Device details (${RFL.info.length} service(s) found)</summary><div id="devInfo" style="font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap">${esc(RFL.info.map(v=>'SERVICE '+v.s+(v.err?'  (could not open)':'')+'\n'+v.c.map(c=>'  '+c.u+'  ['+(c.p||'none')+']').join('\n')).join('\n')||'No services the browser is allowed to open. Use nRF Connect to list them.')}</div></details>`:''}
+  ${RFL.info?`<details style="margin-top:10px"><summary class="note">Device details (${RFL.info.length} service(s) found)</summary><div style="font:12px/1.4 ui-monospace,Consolas,monospace;white-space:pre-wrap">${esc(RFL.info.map(v=>'SERVICE '+v.s+(v.err?'  (could not open)':'')+'\n'+v.c.map(c=>'  '+c.u+'  ['+(c.p||'none')+']').join('\n')).join('\n')||'No services the browser is allowed to open.')}</div></details>`:''}
   <details style="margin-top:10px"><summary class="note">Advanced / not working?</summary>
    <p class="note">If it won’t learn, tap <b>Download data log</b> after a few readings and email the file to Compound HQ — we’ll add your model. The log holds only the rangefinder’s messages.</p>
    <p><button type="button" class="sm" id="rfLog" ${RFL.log.length?'':'disabled'}>Download data log</button> <button type="button" class="sm" id="rfExp" ${P.length?'':'disabled'}>Copy learned profiles</button></p>
@@ -129,7 +137,6 @@ function rfRender(note){const d=$('rfDlg');if(!d||!d.open)return;const P=rfProfs
   const un=$('rfUnit');if(un)un.onchange=()=>RFL.unit=un.value;const v=$('rfVal');if(v)v.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();rfAddSample()}}}
 (function(){const b=$('rfBtn');if(!b)return;b.hidden=false;
   b.onclick=()=>{const d=$('rfDlg');if(!d.open)d.showModal();rfRender()}})();
-
 /* raw view */
 (function(){const _o=rfOnData;rfOnData=function(c,b){_o(c,b);const r=$('raw');const line=new Date().toLocaleTimeString()+'  '+c.slice(4,8)+'  '+rfHex(b)+'  |'+String.fromCharCode(...b).replace(/[^\x20-\x7e]/g,'.')+'|';
   r.textContent=(r.textContent==='Nothing yet.'?'':r.textContent);r.textContent=line+'\n'+r.textContent.split('\n').slice(0,200).join('\n')}})();
